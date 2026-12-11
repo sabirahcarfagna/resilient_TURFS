@@ -1,17 +1,19 @@
 # BUILD AQUAX RASTERS -----------------------------------------------------------
 
 # Goal:
-# Convert AquaX SDM tables into GeoTIFF rasters covering the selected
+# Convert AquaX SDM tables into GeoTIFF rasters covering
 # Latin American EEZs, including Mexico, Central America, and South America.
+
+# Outputs: 
+# - One GeoTIFF raster per species per scenario
+# - a CSV containing the hsi cutoff for each species
 
 # PACKAGES ---------------------------------------------------------------------
 
-library(terra) #handles rasters
-library(sf) #handles vector data
+library(terra) #create, crop and export rasters
+library(sf) #read and handle EEZ polygons
 
 # FILE PATHS -------------------------------------------------------------------
-
-# GOAL: 
 # defining locations of input and output files 
 
 sdm_folder <- "data/raw/2026_Sabira_JC_VILLASENOR_2/SDM"
@@ -24,9 +26,12 @@ raster_output_folder <- "data/processed/sdm_rasters"
 cutoff_output_file <- "data/processed/sdm_cutoffs.csv"
 
 # LOAD STUDY AREA EEZS ---------------------------------------------------------
+# load all EEZs polygons from the GeoPackage 
+# This is used to see if species equatorward range edge extends beyond mexico
+
 
 all_eez <- st_read(
-  mexico_eez_file,
+  eez_file,
   layer = "eez_v12"
 )
 
@@ -51,6 +56,8 @@ countries <- c(
   "Uruguay"
 )
 
+#Keep EEZ polygons associated with at least one selected country
+#checking all three sovreign fields to account for shared areas
 study_eez <- all_eez |>
   dplyr::filter(
     SOVEREIGN1 %in% countries |
@@ -59,47 +66,34 @@ study_eez <- all_eez |>
   )
 
 # LIST SDM FILES ---------------------------------------------------------------
-
-#GOAL: 
 # Create a list of all SDM files to be processed later 
-# keep files ending in .Rdata
+
 sdm_files <- list.files(
   path = sdm_folder,
-  pattern = "\\.Rdata$",
+  pattern = "\\.Rdata$", # keep files ending in .Rdata
   full.names = TRUE #store complete file path 
 )
 
 # FUNCTION: get_aphia_id -------------------------------------------------------
-
-#GOAL:
 # extract the aphiaID from the filename to use it later when saving
+
 get_aphia_id <- function(file) {
-  
-  sub(
-    "FINAL_EMSDM_EMMEAN_SP_([0-9]+)\\.Rdata",
-    "\\1",
-    basename(file)
-  )
-  
+  filename <- basename(file) #basename removes the directory path
+  aphia_id <- gsub("FINAL_EMSDM_EMMEAN_SP_", "", filename) #keep only aphiaID.Rdata
+  aphia_id <- gsub(".Rdata", "", aphia_id, fixed = TRUE) #keep only aphiaID
+  return(aphia_id)
 }
 
 # FUNCTION: load_species_sdm ---------------------------------------------------
-
-#GOAL: 
 # load a specie SDM, standardize variable names 
 
-load_species_sdm <- function(file) { #function(input)
-  
+load_species_sdm <- function(file) {
   load(file) 
-  
   sdm <- FINALEMMEAN #now finalemmean is saved as sdm 
-  
-  rm(FINALEMMEAN) #remove finalemmean from env. 
-  
+
   #renaming all variables to lowercase
   # standardize variable names
   sdm <- janitor::clean_names(sdm)
-  
   return(sdm)
 }
 
@@ -121,27 +115,22 @@ build_scenario_raster <- function(sdm, scenario) {
 }
 
 # FUNCTION: crop_to_eez --------------------------------------------------------
+#crop SDMS to the extent of the EEZs
+
 crop_to_eez <- function(raster, eez) {
-  
-  eez_vector <- vect(eez)
-  
-  cropped_raster <- crop(
-    raster,
-    eez_vector
-  )
-  
+  cropped_raster <- crop(raster, vect(eez))
   return(cropped_raster)
 }
 
 # FUNCTION: save_scenario_raster -----------------------------------------------
 
 save_scenario_raster <- function(raster, filename) {
-  
+  #combine output folder and filename to create the file path
   output_file <- file.path(
     raster_output_folder,
     filename
   )
-  
+  #save, and allow overwriting
   writeRaster(
     raster,
     output_file,
@@ -151,14 +140,16 @@ save_scenario_raster <- function(raster, filename) {
 }
 
 # FUNCTION: process_species ----------------------------------------------------
+#take one species SDM file, generate and save seven rasters, and 
+#return its AphiaID and HSI cutoff
 
 process_species <- function(file) {
   
   aphia_id <- get_aphia_id(file) #takes full file name and extracts aphiaID
   
-  sdm <- load_species_sdm(file) #loads file, renames cols and returns it as sdm
+  sdm <- load_species_sdm(file) #loads file, renames columns and returns it as sdm
   
-  cutoff <- unique(sdm$cutoff)
+  cutoff <- unique(sdm$cutoff) #extract cutoff
   
   scenarios <- c( #create list of scenarios 
     "current",
@@ -189,13 +180,14 @@ process_species <- function(file) {
       ".tif"
     )
     
-    save_scenario_raster(
+    save_scenario_raster( #save cropped raster as GeoTIFF
       study_raster,
       filename
     )
     
   }
   
+  #return one cutoff record per species for the final cutoff table
   return(
     data.frame(
       aphia_id = aphia_id,
@@ -205,20 +197,23 @@ process_species <- function(file) {
   
 }
 
-  # PROCESS ALL SPECIES ----------------------------------------------------------
-  
-  species_cutoffs <- lapply(
-    sdm_files,
-    process_species
-  )
-  
-  species_cutoffs <- dplyr::bind_rows(
-    species_cutoffs
-  )
-  
-  readr::write_csv(
-    species_cutoffs,
-    cutoff_output_file
-  )
+# PROCESS ALL SPECIES ----------------------------------------------------------
+#apply process_species() to every SDM file 
+
+# Build, crop and save SDM rasters for all species and scenarios.
+# Collect the cutoff data frame returned for each species.
+processed_species <- lapply(
+  sdm_files,
+  process_species
+)
+
+# Combine species-specific cutoffs into a single table
+species_cutoffs <- dplyr::bind_rows(processed_species)
+
+# Export cutoff table
+readr::write_csv(
+  species_cutoffs,
+  cutoff_output_file
+)
   
   
