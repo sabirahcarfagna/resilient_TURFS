@@ -69,6 +69,11 @@ raster_files <- list.files(
   full.names = TRUE
 )
 
+# Exclude purple sea urchin due to incomplete future projections
+raster_files <- raster_files[
+  !grepl("^240747_", basename(raster_files))
+]
+
 # FUNCTION: get_raster_aphia_id -----------------------------------------------
 # gets the aphia id from the raster file name
 
@@ -165,9 +170,14 @@ load_matching_raster_data <- function(file) {
   
   #for each TURF polygon, what are the HSI values
   # of every raster cell that falls inside it
-  extracted_values <- exactextractr::exact_extract(raster, species_turfs) |>
+  extracted_values <- exactextractr::exact_extract(
+    raster, species_turfs, include_area = TRUE
+  ) |>
     bind_rows(.id = "ID") |>
-    mutate(ID = as.integer(ID))
+    mutate(
+      ID = as.integer(ID),
+      overlap_area = coverage_fraction * area
+    )
   
   # Rename the raster value column to HSI
   extracted_values <- extracted_values |>
@@ -221,9 +231,14 @@ load_all_turf_raster_data <- function(file) {
   
   # Extract HSI values and the fraction of each raster cell
   # that overlaps each modeled TURF
-  extracted_values <- exactextractr::exact_extract(raster, all_turfs) |>
+  extracted_values <- exactextractr::exact_extract(
+    raster, all_turfs, include_area = TRUE
+  ) |>
     bind_rows(.id = "ID") |>
-    mutate(ID = as.integer(ID))
+    mutate(
+      ID = as.integer(ID),
+      overlap_area = coverage_fraction * area
+    )
   
   # Rename the raster value column to HSI
   extracted_values <- extracted_values |>
@@ -261,7 +276,7 @@ calculate_mean_hsi <- function(extracted_values) {
       mean_hsi = if (n_valid_cells == 0) {
         NA_real_
       } else {
-        weighted.mean(hsi, coverage_fraction, na.rm = TRUE)
+        weighted.mean(hsi, overlap_area, na.rm = TRUE)
       },
       
       sd_hsi = if (n_valid_cells == 0) {
@@ -270,7 +285,7 @@ calculate_mean_hsi <- function(extracted_values) {
         sqrt(
           weighted.mean(
             (hsi - mean_hsi)^2,
-            coverage_fraction,
+            overlap_area,
             na.rm = TRUE
           )
         )
@@ -299,8 +314,8 @@ calculate_percent_suitable <- function(extracted_values, cutoff) {
       } else {
         # Calculate suitable covered area as a percentage
         # of the total covered area with valid HSI values
-        100 * sum(coverage_fraction[hsi > cutoff], na.rm = TRUE) /
-          sum(coverage_fraction[!is.na(hsi)], na.rm = TRUE)
+        100 * sum(overlap_area[hsi > cutoff], na.rm = TRUE) /
+          sum(overlap_area[!is.na(hsi)], na.rm = TRUE)
       },
       
       .groups = "drop"

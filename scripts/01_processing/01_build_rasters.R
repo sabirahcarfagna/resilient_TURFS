@@ -30,10 +30,7 @@ cutoff_output_file <- "data/processed/sdm_cutoffs.csv"
 # This is used to see if species equatorward range edge extends beyond mexico
 
 
-all_eez <- st_read(
-  eez_file,
-  layer = "eez_v12"
-)
+all_eez <- st_read(mexico_eez_file, layer = "eez_v12")
 
 countries <- c(
   "Mexico",
@@ -103,7 +100,8 @@ build_scenario_raster <- function(sdm, scenario) {
   
   #keep only x, y and HS values for selected scenario
   scenario_data <- sdm[, c("x", "y", scenario)]
-  
+  # Standardize HSI to 0–1 scale
+  scenario_data[[scenario]] <- scenario_data[[scenario]] / 1000
   #convert x,y and HS values into SpatRaster
   scenario_raster <- rast(
     scenario_data,#defined above
@@ -134,6 +132,7 @@ save_scenario_raster <- function(raster, filename) {
   writeRaster(
     raster,
     output_file,
+    datatype = "FLT8S",
     overwrite = TRUE
   )
   
@@ -149,7 +148,7 @@ process_species <- function(file) {
   
   sdm <- load_species_sdm(file) #loads file, renames columns and returns it as sdm
   
-  cutoff <- unique(sdm$cutoff) #extract cutoff
+  cutoff <- unique(sdm$cutoff)/1000 #extract cutoff
   
   scenarios <- c( #create list of scenarios 
     "current",
